@@ -99,6 +99,8 @@
       const planoSel = '<select data-plano="' + u.id + '">' + ["gratuito", "mensal", "anual"].map(function (p) {
         return '<option value="' + p + '"' + (u.plano === p ? " selected" : "") + '>' + p + "</option>";
       }).join("");
+      const badge = u.isSuper ? ' <span class="badge">super</span>' : (u.isAdmin ? ' <span class="badge">admin</span>' : "");
+      const delBtn = u.isSuper ? "" : '<button data-action="del" class="danger">Excluir</button>';
       tr.innerHTML =
         "<td>" + escapeHtml(u.name) + badge + (u.municipio ? '<br><small>' + escapeHtml(u.municipio) + "</small>" : "") + "</td>" +
         "<td>" + escapeHtml(u.cpf) + "</td>" +

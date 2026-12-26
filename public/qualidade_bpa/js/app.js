@@ -232,13 +232,15 @@
           return r.sigtap === p.sigtap && (!p.cbo || p.cbo.includes(r.cbo));
         }).length;
         total += qtd;
+        p._qtd = qtd;
         detalhes.push('<div class="setor-detail"><b>' + escapeHtml(p.sigtap) + '</b> ' +
           (p.cbo ? '· CBO ' + escapeHtml(p.cbo.join(", ")) : '') + ' — ' + qtd + ' registro(s) (mín. ' + p.min + ') ' +
           (qtd >= p.min ? '✓' : qtd === 0 ? '· ausente' : '· abaixo do mínimo') + '</div>');
       });
       var estado, classe;
+      var todosAtingiram = setor.procedimentos.length > 0 && setor.procedimentos.every(function (p) { return p._qtd >= p.min; });
       if (total === 0) { estado = "Pendente"; classe = "b-pendente"; }
-      else if (total < setor.min) { estado = "Faltando"; classe = "b-faltando"; }
+      else if (total < setor.min || !todosAtingiram) { estado = "Faltando"; classe = "b-faltando"; }
       else { estado = "OK"; classe = "b-ok"; }
       return '<div style="margin-bottom:10px;"><span class="badge ' + classe + '" style="margin-right:8px;">' +
         (estado === "OK" ? "✓" : estado === "Faltando" ? "!" : "○") + " " + escapeHtml(setor.nome) + " — " + estado +

@@ -190,15 +190,9 @@
       resolver: "Preencha a nacionalidade do paciente (010 = brasileira) no sistema de origem." },
   };
 
-  // ---------- setores (checagem por procedimento indicador) ----------
-  // Sinaliza se cada setor teve QUALQUER producao no arquivo, usando um ou
-  // mais codigos SIGTAP "indicadores" desse setor (basta achar um pra contar
-  // como importado). E so um alerta de atencao pro profissional do BPA, nao
-  // afeta as demais checagens de qualidade/faturamento.
-  // Setores com Produção Esperada: cada entrada é { sigtap: [...], cbo?: [...] }.
-  // Quando cbo está presente, o registro só conta se bater SIGTAP E CBO (ex.: Fono/Psicóloga
-  // compartilham o mesmo procedimento e são diferenciados pelo CBO). Sem cbo, basta o SIGTAP.
-  const SETOR_INDICADORES = {
+  // Setores esperados: vêm da configuração do usuário (GET /api/qualidade/config).
+  // Fallback = setores padrão do município, usados até a primeira configuração.
+  const SETOR_INDICADORES_FALLBACK = {
     "Laboratório":          { sigtap: ["0202020380"] },
     "Pronto Atendimento":   { sigtap: ["0301060096"] },
     "Especialidades":       { sigtap: ["0301010072", "0301010048"] },
@@ -210,18 +204,47 @@
     "Psicóloga":            { sigtap: ["0301010048"], cbo: ["251510"] },
   };
 
+  function setoresEsperados() {
+    var cfg = window.QualidadeConfig && window.QualidadeConfig.getSetoresEsperados();
+    if (cfg && cfg.length) {
+      return cfg.filter(function (s) { return s.ativo !== false; }).map(function (s) {
+        return { nome: s.nome, min: s.min_quantidade || 1, procedimentos: (s.procedimentos || []).map(function (p) {
+          return { sigtap: p.sigtap, cbo: p.cbo ? [p.cbo] : null, min: p.min_quantidade || s.min_quantidade || 1 };
+        }) };
+      });
+    }
+    return Object.entries(SETOR_INDICADORES_FALLBACK).map(function (e) {
+      return { nome: e[0], min: 1, procedimentos: e[1].sigtap.map(function (sig) {
+        return { sigtap: sig, cbo: e[1].cbo || null, min: 1 };
+      }) };
+    });
+  }
+
   function renderSetores() {
-    const regs = parsed.registros;
-    const html = Object.entries(SETOR_INDICADORES).map(([nome, regra]) => {
-      const temSigtap = (s) => regs.some((r) => r.sigtap === s);
-      const temSigtapECbo = (s, cbos) => regs.some((r) => r.sigtap === s && cbos.includes(r.cbo));
-      const importado = regra.cbo
-        ? regra.sigtap.some((s) => temSigtapECbo(s, regra.cbo))
-        : regra.sigtap.some(temSigtap);
-      return '<span class="badge ' + (importado ? "b-ok" : "sev-erro") + '" style="margin-right:8px;">' +
-        (importado ? "✓" : "✗") + " " + escapeHtml(nome) + "</span>";
-    }).join(" ");
-    document.getElementById("setoresResumo").innerHTML = html;
+    var regs = parsed.registros;
+    var unidades = (window.QualidadeConfig && window.QualidadeConfig.getUnidades()) || [];
+    var cnesPermitidos = unidades.length ? new Set(unidades.map(function (u) { return u.cnes; })) : null;
+    var base = cnesPermitidos ? regs.filter(function (r) { return cnesPermitidos.has(r.cnes); }) : regs;
+    var html = setoresEsperados().map(function (setor) {
+      var total = 0, detalhes = [];
+      setor.procedimentos.forEach(function (p) {
+        var qtd = base.filter(function (r) {
+          return r.sigtap === p.sigtap && (!p.cbo || p.cbo.includes(r.cbo));
+        }).length;
+        total += qtd;
+        detalhes.push('<div class="setor-detail"><b>' + escapeHtml(p.sigtap) + '</b> ' +
+          (p.cbo ? '· CBO ' + escapeHtml(p.cbo.join(", ")) : '') + ' — ' + qtd + ' registro(s) (mín. ' + p.min + ') ' +
+          (qtd >= p.min ? '✓' : qtd === 0 ? '· ausente' : '· abaixo do mínimo') + '</div>');
+      });
+      var estado, classe;
+      if (total === 0) { estado = "Pendente"; classe = "b-pendente"; }
+      else if (total < setor.min) { estado = "Faltando"; classe = "b-faltando"; }
+      else { estado = "OK"; classe = "b-ok"; }
+      return '<div style="margin-bottom:10px;"><span class="badge ' + classe + '" style="margin-right:8px;">' +
+        (estado === "OK" ? "✓" : estado === "Faltando" ? "!" : "○") + " " + escapeHtml(setor.nome) + " — " + estado +
+        ' (' + total + ' registro(s), mín. ' + setor.min + ')</span>' + detalhes.join("") + '</div>';
+    }).join("");
+    document.getElementById("setoresResumo").innerHTML = html || '<span class="ok-txt">Nenhum setor configurado.</span>';
   }
 
   // ---------- estabelecimentos (CNES -> nome, cadastrado manualmente e
@@ -378,11 +401,16 @@
       if (erros.length) setMsg(uploadMsg, "error", erros.join(" "));
       return;
     }
+    // Aguarda as tabelas SIGTAP/CBO antes de avaliar: sem elas a conferência
+    // de setores e de procedimentos fica parcial.
+    try {
+      await window.QualidadeBpaLookup.ready;
+    } catch (e) {
+      setMsg(uploadMsg, "warn", "Algumas tabelas SIGTAP não carregaram; a conferência de setores pode estar parcial.");
+    }
     avaliarTodos();
-    window.QualidadeBpaLookup.ready.finally(() => {
-      showDashboard();
-      if (erros.length) window.alert(erros.join("\n"));
-    });
+    showDashboard();
+    if (erros.length) window.alert(erros.join("\n"));
   }
 
   // numeração de folha/seq e a competência do cabeçalho são escopadas a cada

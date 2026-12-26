@@ -8,6 +8,7 @@ const { requireModulePage, requireAdminPage } = require("./middleware/auth");
 const { criarRouter: kodeMapsApi } = require("./routes/kodemaps");
 const authRoutes = require("./routes/auth");
 const adminRoutes = require("./routes/admin");
+const qualidadeRoutes = require("./routes/qualidade");
 
 const app = express();
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -20,6 +21,7 @@ app.use(cookieParser());
 
 app.use("/api", authRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/qualidade", qualidadeRoutes);
 
 app.use("/admin", requireAdminPage, express.static(path.join(PUBLIC_DIR, "admin")));
 app.use("/laboratorio", requireModulePage("laboratorio"), express.static(path.join(PUBLIC_DIR, "laboratorio")));

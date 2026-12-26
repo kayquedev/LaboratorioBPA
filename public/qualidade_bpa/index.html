@@ -22,10 +22,33 @@
       </div>
       <div class="topbar-user">
         <span id="topbarUsername"></span>
+        <button class="btn btn-ghost-dark" id="btnConfig" title="Configurar unidades e setores esperados">⚙ Configurar</button>
         <button class="btn btn-ghost-dark" id="btnLogout">Sair</button>
       </div>
     </div>
   </nav>
+
+  <!-- ===================== CONFIGURAÇÃO INICIAL ===================== -->
+  <section id="viewConfig" class="view-dark hidden">
+    <div class="wrap-narrow">
+      <div class="eyebrow">Primeiro acesso · Qualidade BPA</div>
+      <h1>Configurar o sistema</h1>
+      <p class="lead">Informe o município, as unidades de saúde (CNES) e os setores esperados na produção. Você pode editar ou excluir depois, pelo botão ⚙ Configurar.</p>
+      <div class="msg" id="configMsg"></div>
+      <div class="field"><label for="cfgMunicipio">Município</label><input id="cfgMunicipio" placeholder="Ex.: São Gonçalo do Pará"></div>
+      <h3 class="cfg-h">Unidades de saúde (CNES)</h3>
+      <div id="cfgUnidades"></div>
+      <button type="button" class="btn btn-ghost-dark" id="btnAddUnidade">+ Adicionar unidade</button>
+      <h3 class="cfg-h">Setores esperados na produção</h3>
+      <p class="lead" style="font-size:12.5px;">Um setor só é considerado <b>OK</b> quando atinge a quantidade mínima de produção. Sem nenhuma produção ele fica <b>Pendente</b>; abaixo do mínimo, <b>Faltando</b>.</p>
+      <div id="cfgSetores"></div>
+      <button type="button" class="btn btn-ghost-dark" id="btnAddSetor">+ Adicionar setor</button>
+      <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-login" id="btnSaveConfig">Salvar configuração</button>
+        <button type="button" class="btn btn-ghost-dark hidden" id="btnSkipConfig">Pular por enquanto</button>
+      </div>
+    </div>
+  </section>
 
   <!-- ===================== UPLOAD ===================== -->
   <section id="viewUpload" class="view-dark">
@@ -210,6 +233,7 @@
 <script src="js/session.js"></script>
 <script src="js/parser.js"></script>
 <script src="js/lookup.js"></script>
+<script src="js/config.js"></script>
 <script src="js/app.js"></script>
 
 </body>

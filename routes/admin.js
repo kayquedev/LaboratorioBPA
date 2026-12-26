@@ -6,9 +6,19 @@ const { requireAdmin } = require("../middleware/auth");
 const router = express.Router();
 router.use(requireAdmin);
 
+const PLANOS = ["gratuito", "mensal", "anual"];
+const STATUS = ["ativo", "pendente", "inativo"];
+
+function validarPlanoStatus(plano, status) {
+  if (plano !== undefined && !PLANOS.includes(plano)) return "Plano deve ser gratuito, mensal ou anual.";
+  if (status !== undefined && !STATUS.includes(status)) return "Status deve ser ativo, pendente ou inativo.";
+  return null;
+}
+
 async function fetchUsers() {
   const { rows } = await pool.query(
     `SELECT u.id, u.name, u.email, u.cpf, u.is_admin, u.is_super, u.created_at,
+            u.municipio, u.plano, u.status, u.last_seen_at, u.qb_configurado,
             COALESCE(json_agg(m.slug) FILTER (WHERE m.id IS NOT NULL), '[]') AS modules
      FROM users u
      LEFT JOIN user_modules um ON um.user_id = u.id
@@ -24,6 +34,11 @@ async function fetchUsers() {
     isAdmin: r.is_admin,
     isSuper: r.is_super,
     createdAt: r.created_at,
+    municipio: r.municipio,
+    plano: r.plano,
+    status: r.status,
+    lastSeenAt: r.last_seen_at,
+    qbConfigurado: r.qb_configurado,
     modules: r.modules,
   }));
 }
@@ -55,21 +70,23 @@ router.get("/users", async (req, res) => {
 });
 
 router.post("/users", async (req, res) => {
-  const { name, email, cpf: rawCpf, senha, modules, isAdmin } = req.body || {};
+  const { name, email, cpf: rawCpf, senha, modules, isAdmin, municipio, plano, status } = req.body || {};
   const cpf = String(rawCpf || "").replace(/\D/g, "");
 
   if (!name || !cpf || cpf.length !== 11 || !senha) {
     return res.status(400).json({ error: "Informe nome, CPF (11 dígitos) e senha." });
   }
+  const erro = validarPlanoStatus(plano, status);
+  if (erro) return res.status(400).json({ error: erro });
 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     const hash = await bcrypt.hash(senha, 10);
     const inserted = await client.query(
-      `INSERT INTO users (name, email, cpf, password_hash, is_admin)
-       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [name, email || null, cpf, hash, !!isAdmin]
+      `INSERT INTO users (name, email, cpf, password_hash, is_admin, municipio, plano, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [name, email || null, cpf, hash, !!isAdmin, municipio || null, plano || "gratuito", status || "ativo"]
     );
     await setUserModules(client, inserted.rows[0].id, modules);
     await client.query("COMMIT");
@@ -86,12 +103,23 @@ router.post("/users", async (req, res) => {
 
 router.put("/users/:id", async (req, res) => {
   const id = parseInt(req.params.id, 10);
-  const { name, email, cpf: rawCpf, senha, modules, isAdmin } = req.body || {};
+  const { name, email, cpf: rawCpf, senha, modules, isAdmin, municipio, plano, status } = req.body || {};
   const cpf = String(rawCpf || "").replace(/\D/g, "");
 
   if (!name || !cpf || cpf.length !== 11) {
     return res.status(400).json({ error: "Informe nome e CPF (11 dígitos)." });
   }
+  const erro = validarPlanoStatus(plano, status);
+  if (erro) return res.status(400).json({ error: erro });
+
+  const atual = await pool.query(
+    "SELECT municipio, plano, status FROM users WHERE id = $1",
+    [id]
+  );
+  if (!atual.rows.length) return res.status(404).json({ error: "Usuário não encontrado." });
+  const municipioFinal = municipio !== undefined ? (municipio || null) : atual.rows[0].municipio;
+  const planoFinal = plano !== undefined ? plano : atual.rows[0].plano;
+  const statusFinal = status !== undefined ? status : atual.rows[0].status;
 
   const client = await pool.connect();
   try {
@@ -99,13 +127,13 @@ router.put("/users/:id", async (req, res) => {
     if (senha) {
       const hash = await bcrypt.hash(senha, 10);
       await client.query(
-        "UPDATE users SET name=$1, email=$2, cpf=$3, is_admin=$4, password_hash=$5 WHERE id=$6",
-        [name, email || null, cpf, !!isAdmin, hash, id]
+        "UPDATE users SET name=$1, email=$2, cpf=$3, is_admin=$4, password_hash=$5, municipio=$6, plano=$7, status=$8 WHERE id=$9",
+        [name, email || null, cpf, !!isAdmin, hash, municipioFinal, planoFinal, statusFinal, id]
       );
     } else {
       await client.query(
-        "UPDATE users SET name=$1, email=$2, cpf=$3, is_admin=$4 WHERE id=$5",
-        [name, email || null, cpf, !!isAdmin, id]
+        "UPDATE users SET name=$1, email=$2, cpf=$3, is_admin=$4, municipio=$5, plano=$6, status=$7 WHERE id=$8",
+        [name, email || null, cpf, !!isAdmin, municipioFinal, planoFinal, statusFinal, id]
       );
     }
     await setUserModules(client, id, modules);
@@ -118,6 +146,34 @@ router.put("/users/:id", async (req, res) => {
     client.release();
   }
 
+  res.json({ ok: true, users: await fetchUsers() });
+});
+
+router.patch("/users/:id/status", async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const { status } = req.body || {};
+  if (!STATUS.includes(status)) {
+    return res.status(400).json({ error: "Status deve ser ativo, pendente ou inativo." });
+  }
+  const { rowCount } = await pool.query(
+    "UPDATE users SET status = $1 WHERE id = $2",
+    [status, id]
+  );
+  if (!rowCount) return res.status(404).json({ error: "Usuário não encontrado." });
+  res.json({ ok: true, users: await fetchUsers() });
+});
+
+router.patch("/users/:id/plano", async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const { plano } = req.body || {};
+  if (!PLANOS.includes(plano)) {
+    return res.status(400).json({ error: "Plano deve ser gratuito, mensal ou anual." });
+  }
+  const { rowCount } = await pool.query(
+    "UPDATE users SET plano = $1 WHERE id = $2",
+    [plano, id]
+  );
+  if (!rowCount) return res.status(404).json({ error: "Usuário não encontrado." });
   res.json({ ok: true, users: await fetchUsers() });
 });
 

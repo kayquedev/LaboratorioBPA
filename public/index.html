@@ -180,6 +180,24 @@
         </div>
         <button class="btn-login" type="submit" id="btnLogin">Entrar</button>
       </form>
+      <p class="sub" style="margin:16px 0 0;text-align:center;">Ainda não tem conta? <button type="button" id="btnShowRegister" style="background:none;border:none;color:var(--blue-link);font-weight:700;cursor:pointer;font-size:13px;">Criar conta gratuita</button></p>
+    </div>
+  </div>
+
+  <div class="login-wrap hidden" id="registerView">
+    <div class="login-card">
+      <h2>Criar conta gratuita</h2>
+      <p class="sub">Preencha os dados principais. Depois do primeiro acesso, você configura unidades (CNES) e setores esperados do seu município.</p>
+      <form id="registerForm">
+        <div class="msg error" id="registerMsg"></div>
+        <div class="field"><label for="regName">Nome completo</label><input id="regName" autocomplete="name" placeholder="Ex.: João Silva"></div>
+        <div class="field"><label for="regEmail">E-mail (opcional)</label><input id="regEmail" type="email" autocomplete="email" placeholder="voce@email.com"></div>
+        <div class="field"><label for="regCpf">CPF</label><input id="regCpf" inputmode="numeric" autocomplete="username" placeholder="Somente números" maxlength="14"></div>
+        <div class="field"><label for="regSenha">Senha</label><input id="regSenha" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres"></div>
+        <div class="field"><label for="regMunicipio">Município</label><input id="regMunicipio" placeholder="Ex.: São Gonçalo do Pará"></div>
+        <button class="btn-login" type="submit" id="btnRegister">Criar conta e entrar</button>
+      </form>
+      <p class="sub" style="margin:16px 0 0;text-align:center;"><button type="button" id="btnShowLogin" style="background:none;border:none;color:var(--blue-link);font-weight:700;cursor:pointer;font-size:13px;">Já tenho conta — voltar ao login</button></p>
     </div>
   </div>
 

@@ -38,7 +38,8 @@ async function loadUserFromRequest(req) {
 
 async function loadUserById(id) {
   const { rows } = await pool.query(
-    `SELECT u.id, u.name, u.email, u.cpf, u.is_admin,
+    `SELECT u.id, u.name, u.email, u.cpf, u.is_admin, u.is_super,
+            u.municipio, u.plano, u.status, u.qb_configurado,
             COALESCE(json_agg(m.slug) FILTER (WHERE m.id IS NOT NULL), '[]') AS granted_slugs
      FROM users u
      LEFT JOIN user_modules um ON um.user_id = u.id
@@ -49,6 +50,8 @@ async function loadUserById(id) {
   );
   if (!rows.length) return null;
 
+  await pool.query("UPDATE users SET last_seen_at = now() WHERE id = $1", [id]);
+
   const row = rows[0];
   return {
     id: row.id,
@@ -56,6 +59,11 @@ async function loadUserById(id) {
     email: row.email,
     cpf: row.cpf,
     isAdmin: row.is_admin,
+    isSuper: row.is_super,
+    municipio: row.municipio,
+    plano: row.plano,
+    status: row.status,
+    qb_configurado: row.qb_configurado,
     grantedSlugs: row.granted_slugs,
   };
 }

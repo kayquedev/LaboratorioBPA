@@ -15,15 +15,54 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   is_admin BOOLEAN NOT NULL DEFAULT false,
   is_super BOOLEAN NOT NULL DEFAULT false, -- conta super-admin, nao pode ser excluida
+  municipio TEXT,
+  plano TEXT NOT NULL DEFAULT 'gratuito', -- gratuito | mensal | anual
+  status TEXT NOT NULL DEFAULT 'ativo', -- ativo | pendente | inativo
+  last_seen_at TIMESTAMPTZ,
+  qb_configurado BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_super BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS municipio TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plano TEXT NOT NULL DEFAULT 'gratuito';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ativo';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS qb_configurado BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS user_modules (
   user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   module_id INT NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
   PRIMARY KEY (user_id, module_id)
+);
+
+-- ───────────────────────── QUALIDADE BPA ─────────────────────────
+CREATE TABLE IF NOT EXISTS qb_unidades (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cnes TEXT NOT NULL,
+  nome TEXT NOT NULL,
+  ativo BOOLEAN NOT NULL DEFAULT true,
+  UNIQUE (user_id, cnes)
+);
+
+CREATE TABLE IF NOT EXISTS qb_setores (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  nome TEXT NOT NULL,
+  min_quantidade INT NOT NULL DEFAULT 1,
+  ativo BOOLEAN NOT NULL DEFAULT true,
+  sort_order INT NOT NULL DEFAULT 0,
+  UNIQUE (user_id, nome)
+);
+
+CREATE TABLE IF NOT EXISTS qb_setor_procedimentos (
+  id SERIAL PRIMARY KEY,
+  setor_id INT NOT NULL REFERENCES qb_setores(id) ON DELETE CASCADE,
+  sigtap TEXT NOT NULL,
+  cbo TEXT,
+  min_quantidade INT,
+  UNIQUE (setor_id, sigtap, cbo)
 );
 
 -- ───────────────────────── KODE MAPS ─────────────────────────

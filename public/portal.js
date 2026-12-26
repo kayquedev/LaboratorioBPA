@@ -121,9 +121,55 @@
     renderModules(me.modules);
   }
 
+  const registerView = document.getElementById("registerView");
+  const registerForm = document.getElementById("registerForm");
+  const regName = document.getElementById("regName");
+  const regEmail = document.getElementById("regEmail");
+  const regCpf = document.getElementById("regCpf");
+  const regSenha = document.getElementById("regSenha");
+  const regMunicipio = document.getElementById("regMunicipio");
+  const registerMsg = document.getElementById("registerMsg");
+  const btnRegister = document.getElementById("btnRegister");
+
+  regCpf.addEventListener("input", () => { regCpf.value = regCpf.value.replace(/\D/g, "").slice(0, 11); });
+
+  function showRegister() {
+    loginView.classList.add("hidden");
+    registerView.classList.remove("hidden");
+    regName.focus();
+  }
+  function showLoginForm() {
+    registerView.classList.add("hidden");
+    loginView.classList.remove("hidden");
+    loginCpf.focus();
+  }
+  document.getElementById("btnShowRegister").addEventListener("click", showRegister);
+  document.getElementById("btnShowLogin").addEventListener("click", showLoginForm);
+
+  registerForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    registerMsg.textContent = ""; registerMsg.classList.remove("show");
+    const payload = { name: regName.value.trim(), email: regEmail.value.trim(), cpf: regCpf.value.trim(), senha: regSenha.value, municipio: regMunicipio.value.trim() };
+    if (!payload.name || payload.cpf.length !== 11 || payload.senha.length < 6) {
+      registerMsg.textContent = "Informe nome, CPF (11 dígitos) e senha com no mínimo 6 caracteres."; registerMsg.classList.add("show"); return;
+    }
+    btnRegister.disabled = true;
+    try {
+      const res = await fetch("/api/register", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(payload) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { registerMsg.textContent = data.error || "Não foi possível criar a conta."; registerMsg.classList.add("show"); return; }
+      const loginRes = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ cpf: payload.cpf, senha: payload.senha }) });
+      if (loginRes.ok) { window.location.href = "/qualidade_bpa/"; return; }
+      showLoginForm();
+    } catch (err) {
+      registerMsg.textContent = "Falha de conexão. Tente novamente."; registerMsg.classList.add("show");
+    } finally { btnRegister.disabled = false; }
+  });
+
   function showLogin() {
     modulesView.classList.add("hidden");
     sessionBar.classList.add("hidden");
+    registerView.classList.add("hidden");
     loginView.classList.remove("hidden");
     loginCpf.focus();
   }

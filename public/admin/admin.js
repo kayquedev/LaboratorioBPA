@@ -92,16 +92,31 @@
             return '<span class="badge">' + escapeHtml(mod ? mod.name : slug) + "</span>";
           }).join("")
         : "—";
-      const badge = u.isSuper ? ' <span class="badge">super</span>' : (u.isAdmin ? ' <span class="badge">admin</span>' : "");
-      const delBtn = u.isSuper ? "" : '<button data-action="del" class="danger">Excluir</button>';
+      const online = (u.lastSeenAt || u.last_seen_at) && (Date.now() - new Date(u.lastSeenAt || u.last_seen_at).getTime() < 5 * 60 * 1000);
+      const statusSel = '<select data-status="' + u.id + '">' + ["ativo", "pendente", "inativo"].map(function (s) {
+        return '<option value="' + s + '"' + (u.status === s ? " selected" : "") + '>' + s + "</option>";
+      }).join("") + "</select>";
+      const planoSel = '<select data-plano="' + u.id + '">' + ["gratuito", "mensal", "anual"].map(function (p) {
+        return '<option value="' + p + '"' + (u.plano === p ? " selected" : "") + '>' + p + "</option>";
+      }).join("");
       tr.innerHTML =
-        "<td>" + escapeHtml(u.name) + badge + "</td>" +
+        "<td>" + escapeHtml(u.name) + badge + (u.municipio ? '<br><small>' + escapeHtml(u.municipio) + "</small>" : "") + "</td>" +
         "<td>" + escapeHtml(u.cpf) + "</td>" +
         "<td>" + modBadges + "</td>" +
+        "<td>" + statusSel + " " + planoSel + "</td>" +
+        "<td>" + (online ? '<span class="badge">● online</span>' : '<span style="color:var(--cinza-600)">offline</span>') + "</td>" +
         '<td class="row-actions"><button data-action="edit">Editar</button>' + delBtn + "</td>";
       tr.querySelector('[data-action="edit"]').addEventListener("click", () => enterEditMode(u));
       const del = tr.querySelector('[data-action="del"]');
       if (del) del.addEventListener("click", () => deleteUser(u));
+      tr.querySelector("[data-status]").addEventListener("change", async (e) => {
+        const res = await fetch("/api/admin/users/" + u.id + "/status", { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ status: e.target.value }) });
+        if (res.ok) renderUsers((await res.json()).users);
+      });
+      tr.querySelector("[data-plano]").addEventListener("change", async (e) => {
+        const res = await fetch("/api/admin/users/" + u.id + "/plano", { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ plano: e.target.value }) });
+        if (res.ok) renderUsers((await res.json()).users);
+      });
       usersBody.appendChild(tr);
     });
   }

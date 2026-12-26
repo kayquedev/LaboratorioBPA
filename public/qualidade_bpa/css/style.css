@@ -214,6 +214,24 @@ table.preview td.num{ font-variant-numeric: tabular-nums; }
 .tbl-wrap{ max-height: 560px; overflow:auto; border: 1px solid var(--light-border); border-radius: 10px; background:#fff; }
 
 .badge{ display:inline-block; }
+.badge.b-faltando{ background: var(--red-bg); color: var(--red); }
+.badge.b-pendente{ background: rgba(255,255,255,.08); color: var(--text-dim); }
+.setor-detail{ font-size:12px; color:var(--text-dim); margin:4px 0 0 8px; }
+.setor-detail b{ color:var(--text); }
+
+/* ---------- configuração inicial ---------- */
+.field{ margin-bottom:14px; }
+.field label{ display:block; font-size:12.5px; font-weight:600; color:var(--text-dim); margin-bottom:5px; }
+.field input{ width:100%; padding:10px 12px; border:1px solid var(--card-border); border-radius:8px; background:var(--card-bg); color:var(--text); font-size:14px; }
+.cfg-h{ margin:22px 0 10px; font-size:15px; }
+.cfg-row{ display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+.cfg-row input{ flex:1; min-width:130px; padding:9px 10px; border:1px solid var(--card-border); border-radius:8px; background:var(--card-bg); color:var(--text); font-size:13px; }
+.cfg-setor{ border:1px solid var(--card-border); border-radius:10px; padding:14px; margin-bottom:12px; background:var(--card-bg); }
+.cfg-setor-head{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+.cfg-setor-head input{ flex:1; min-width:160px; padding:9px 10px; border:1px solid var(--card-border); border-radius:8px; background:var(--bg-2); color:var(--text); font-size:13px; }
+.cfg-setor-head .cfg-setor-min{ flex:0 0 110px; }
+.cfg-procs{ margin-bottom:8px; }
+.btn-login{ appearance:none; border:none; border-radius:8px; padding:11px 18px; font-size:14px; font-weight:700; cursor:pointer; background:var(--teal); color:#04162e; }
 
 .ok-txt{ color: var(--light-text-dim); }
 .problema-list{ display:flex; flex-direction:column; gap:5px; min-width: 260px; max-width: 360px; }

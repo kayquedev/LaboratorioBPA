@@ -3,10 +3,38 @@
 const express = require("express");
 const pool = require("../db/pool");
 const { requireAuth } = require("../middleware/auth");
-const { validarCnes, normalizarSetor } = require("../lib/qualidade");
+const { validarCnes, normalizarSetor, normalizarUnidades } = require("../lib/qualidade");
 
 const router = express.Router();
 router.use(requireAuth);
+
+// Padrão global cadastrado pelo administrador (pré-preenchimento do primeiro acesso).
+router.get("/padrao", async (req, res) => {
+  const [unidades, setores] = await Promise.all([
+    pool.query("SELECT id, cnes, nome, ativo FROM qb_padrao_unidades ORDER BY sort_order, id"),
+    pool.query(
+      `SELECT s.id, s.nome, s.min_quantidade, s.ativo,
+              COALESCE(json_agg(json_build_object(
+                'id', p.id, 'sigtap', p.sigtap, 'cbo', p.cbo,
+                'min_quantidade', p.min_quantidade
+              ) ORDER BY p.sigtap) FILTER (WHERE p.id IS NOT NULL), '[]') AS procedimentos
+       FROM qb_padrao_setores s
+       LEFT JOIN qb_padrao_setor_procedimentos p ON p.setor_id = s.id
+       GROUP BY s.id
+       ORDER BY s.sort_order, s.id`
+    ),
+  ]);
+  res.json({
+    unidades: unidades.rows,
+    setores: setores.rows.map((s) => ({
+      id: s.id,
+      nome: s.nome,
+      min_quantidade: s.min_quantidade,
+      ativo: s.ativo,
+      procedimentos: s.procedimentos,
+    })),
+  });
+});
 
 async function inserirProcedimentos(client, setorId, procedimentos) {
   for (const p of procedimentos) {
@@ -172,14 +200,7 @@ router.post("/configurar", async (req, res) => {
   let setores = [];
   try {
     if (corpo.unidades !== undefined) {
-      if (!Array.isArray(corpo.unidades)) throw new Error("unidades deve ser uma lista.");
-      unidades = corpo.unidades.map((u) => {
-        const cnes = validarCnes(u && u.cnes);
-        const nome = typeof (u && u.nome) === "string" ? u.nome.trim() : "";
-        if (!cnes) throw new Error("Cada unidade precisa de um CNES com 7 dígitos.");
-        if (!nome) throw new Error("Cada unidade precisa de nome.");
-        return { cnes, nome };
-      });
+      unidades = normalizarUnidades(corpo.unidades);
     }
     if (corpo.setores !== undefined) {
       if (!Array.isArray(corpo.setores)) throw new Error("setores deve ser uma lista.");

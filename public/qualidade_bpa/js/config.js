@@ -81,6 +81,19 @@
       var res = await fetch("/api/qualidade/config", { credentials: "include" });
       if (!res.ok) return null;
       config = await res.json();
+      // Primeiro acesso sem configuração própria: pré-preenche com o padrão global do admin.
+      if (!config.qb_configurado && !config.unidades.length && !config.setores.length) {
+        try {
+          var pr = await fetch("/api/qualidade/padrao", { credentials: "include" });
+          if (pr.ok) {
+            var padrao = await pr.json();
+            if (padrao.unidades.length || padrao.setores.length) {
+              config.unidades = padrao.unidades;
+              config.setores = padrao.setores;
+            }
+          }
+        } catch (e) { /* padrão é opcional */ }
+      }
       render();
       return config;
     } catch (e) { return null; }

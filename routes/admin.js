@@ -2,6 +2,7 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const pool = require("../db/pool");
 const { requireAdmin } = require("../middleware/auth");
+const { normalizarSetor, normalizarUnidades } = require("../lib/qualidade");
 
 const router = express.Router();
 router.use(requireAdmin);
@@ -196,6 +197,204 @@ router.delete("/users/:id", async (req, res) => {
 
   await pool.query("DELETE FROM users WHERE id = $1", [id]);
   res.json({ ok: true, users: await fetchUsers() });
+});
+
+// ───────────────────────── QUALIDADE BPA · PADRÃO GLOBAL ─────────────────────────
+
+async function buscarPadrao() {
+  const [unidades, setores] = await Promise.all([
+    pool.query("SELECT id, cnes, nome, ativo FROM qb_padrao_unidades ORDER BY sort_order, id"),
+    pool.query(
+      `SELECT s.id, s.nome, s.min_quantidade, s.ativo,
+              COALESCE(json_agg(json_build_object(
+                'id', p.id, 'sigtap', p.sigtap, 'cbo', p.cbo,
+                'min_quantidade', p.min_quantidade
+              ) ORDER BY p.sigtap) FILTER (WHERE p.id IS NOT NULL), '[]') AS procedimentos
+       FROM qb_padrao_setores s
+       LEFT JOIN qb_padrao_setor_procedimentos p ON p.setor_id = s.id
+       GROUP BY s.id
+       ORDER BY s.sort_order, s.id`
+    ),
+  ]);
+  return {
+    unidades: unidades.rows,
+    setores: setores.rows.map((s) => ({
+      id: s.id, nome: s.nome, min_quantidade: s.min_quantidade, ativo: s.ativo,
+      procedimentos: s.procedimentos,
+    })),
+  };
+}
+
+async function salvarPadrao(client, unidades, setores) {
+  await client.query("DELETE FROM qb_padrao_setores");
+  await client.query("DELETE FROM qb_padrao_unidades");
+  for (const [i, u] of unidades.entries()) {
+    await client.query(
+      "INSERT INTO qb_padrao_unidades (cnes, nome, ativo, sort_order) VALUES ($1, $2, true, $3)",
+      [u.cnes, u.nome, i]
+    );
+  }
+  for (const [i, s] of setores.entries()) {
+    const { rows } = await client.query(
+      "INSERT INTO qb_padrao_setores (nome, min_quantidade, ativo, sort_order) VALUES ($1, $2, true, $3) RETURNING id",
+      [s.nome, s.min_quantidade, i]
+    );
+    for (const p of s.procedimentos) {
+      await client.query(
+        "INSERT INTO qb_padrao_setor_procedimentos (setor_id, sigtap, cbo, min_quantidade) VALUES ($1, $2, $3, $4)",
+        [rows[0].id, p.sigtap, p.cbo, p.min_quantidade]
+      );
+    }
+  }
+}
+
+router.get("/qualidade-bpa/padrao", async (req, res) => {
+  res.json(await buscarPadrao());
+});
+
+router.put("/qualidade-bpa/padrao", async (req, res) => {
+  const corpo = req.body || {};
+  let unidades = [];
+  let setores = [];
+  try {
+    if (corpo.unidades !== undefined) unidades = normalizarUnidades(corpo.unidades);
+    if (corpo.setores !== undefined) {
+      if (!Array.isArray(corpo.setores)) throw new Error("setores deve ser uma lista.");
+      setores = corpo.setores.map((s) => normalizarSetor(s));
+    }
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await salvarPadrao(client, unidades, setores);
+    await client.query("COMMIT");
+    res.json({ ok: true, padrao: await buscarPadrao() });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+});
+
+// ───────────────────────── QUALIDADE BPA · POR USUÁRIO ─────────────────────────
+
+async function buscarConfigUsuario(userId) {
+  const [user, unidades, setores] = await Promise.all([
+    pool.query("SELECT municipio, plano, status, qb_configurado FROM users WHERE id = $1", [userId]),
+    pool.query("SELECT id, cnes, nome, ativo FROM qb_unidades WHERE user_id = $1 ORDER BY nome", [userId]),
+    pool.query(
+      `SELECT s.id, s.nome, s.min_quantidade, s.ativo,
+              COALESCE(json_agg(json_build_object(
+                'id', p.id, 'sigtap', p.sigtap, 'cbo', p.cbo,
+                'min_quantidade', p.min_quantidade
+              ) ORDER BY p.sigtap) FILTER (WHERE p.id IS NOT NULL), '[]') AS procedimentos
+       FROM qb_setores s
+       LEFT JOIN qb_setor_procedimentos p ON p.setor_id = s.id
+       WHERE s.user_id = $1
+       GROUP BY s.id
+       ORDER BY s.sort_order, s.id`,
+      [userId]
+    ),
+  ]);
+  if (!user.rows.length) return null;
+  const u = user.rows[0];
+  return {
+    municipio: u.municipio, plano: u.plano, status: u.status, qb_configurado: u.qb_configurado,
+    unidades: unidades.rows,
+    setores: setores.rows.map((s) => ({
+      id: s.id, nome: s.nome, min_quantidade: s.min_quantidade, ativo: s.ativo,
+      procedimentos: s.procedimentos,
+    })),
+  };
+}
+
+async function salvarConfigUsuario(client, userId, unidades, setores) {
+  await client.query("DELETE FROM qb_setores WHERE user_id = $1", [userId]);
+  await client.query("DELETE FROM qb_unidades WHERE user_id = $1", [userId]);
+  for (const [i, u] of unidades.entries()) {
+    await client.query(
+      "INSERT INTO qb_unidades (user_id, cnes, nome, ativo) VALUES ($1, $2, $3, true)",
+      [userId, u.cnes, u.nome]
+    );
+  }
+  for (const [i, s] of setores.entries()) {
+    const { rows } = await client.query(
+      "INSERT INTO qb_setores (user_id, nome, min_quantidade, ativo, sort_order) VALUES ($1, $2, $3, true, $4) RETURNING id",
+      [userId, s.nome, s.min_quantidade, i]
+    );
+    for (const p of s.procedimentos) {
+      await client.query(
+        "INSERT INTO qb_setor_procedimentos (setor_id, sigtap, cbo, min_quantidade) VALUES ($1, $2, $3, $4)",
+        [rows[0].id, p.sigtap, p.cbo, p.min_quantidade]
+      );
+    }
+  }
+  await client.query("UPDATE users SET qb_configurado = true WHERE id = $1", [userId]);
+}
+
+router.get("/qualidade-bpa/usuarios/:id", async (req, res) => {
+  const config = await buscarConfigUsuario(parseInt(req.params.id, 10));
+  if (!config) return res.status(404).json({ error: "Usuário não encontrado." });
+  res.json(config);
+});
+
+router.put("/qualidade-bpa/usuarios/:id", async (req, res) => {
+  const userId = parseInt(req.params.id, 10);
+  const corpo = req.body || {};
+  let unidades = [];
+  let setores = [];
+  try {
+    if (corpo.unidades !== undefined) unidades = normalizarUnidades(corpo.unidades);
+    if (corpo.setores !== undefined) {
+      if (!Array.isArray(corpo.setores)) throw new Error("setores deve ser uma lista.");
+      setores = corpo.setores.map((s) => normalizarSetor(s));
+    }
+    if (corpo.municipio !== undefined && typeof corpo.municipio !== "string") {
+      throw new Error("municipio deve ser um texto.");
+    }
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await salvarConfigUsuario(client, userId, unidades, setores);
+    if (typeof corpo.municipio === "string" && corpo.municipio.trim()) {
+      await client.query("UPDATE users SET municipio = $1 WHERE id = $2", [corpo.municipio.trim(), userId]);
+    }
+    await client.query("COMMIT");
+    res.json({ ok: true, config: await buscarConfigUsuario(userId) });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    if (err.code === "23503") return res.status(404).json({ error: "Usuário não encontrado." });
+    throw err;
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/qualidade-bpa/usuarios/:id/aplicar-padrao", async (req, res) => {
+  const userId = parseInt(req.params.id, 10);
+  const padrao = await buscarPadrao();
+  if (!padrao.unidades.length && !padrao.setores.length) {
+    return res.status(400).json({ error: "Nenhum padrão cadastrado. Salve o padrão global primeiro." });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await salvarConfigUsuario(client, userId, padrao.unidades, padrao.setores);
+    await client.query("COMMIT");
+    res.json({ ok: true, config: await buscarConfigUsuario(userId) });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    if (err.code === "23503") return res.status(404).json({ error: "Usuário não encontrado." });
+    throw err;
+  } finally {
+    client.release();
+  }
 });
 
 module.exports = router;

@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert");
-const { validarCnes, validarSigtap, validarCbo, normalizarSetor } = require("../lib/qualidade");
+const { validarCnes, validarSigtap, validarCbo, normalizarSetor, normalizarUnidades } = require("../lib/qualidade");
 
 test("validarCnes aceita 7 dígitos e rejeita outros tamanhos", () => {
   assert.equal(validarCnes("1234567"), "1234567");
@@ -53,6 +53,20 @@ test("normalizarSetor usa min_quantidade 1 por padrão e aceita lista vazia", ()
     min_quantidade: 1,
     procedimentos: [],
   });
+});
+
+test("normalizarUnidades normaliza CNES e nome e rejeita duplicados", () => {
+  assert.deepEqual(normalizarUnidades([{ cnes: "1234567", nome: "  UBS Central  " }]), [
+    { cnes: "1234567", nome: "UBS Central" },
+  ]);
+  assert.deepEqual(normalizarUnidades([]), []);
+  assert.throws(() => normalizarUnidades("x"), /lista/);
+  assert.throws(() => normalizarUnidades([{ cnes: "123", nome: "UBS" }]), /7 dígitos/);
+  assert.throws(() => normalizarUnidades([{ cnes: "1234567", nome: " " }]), /nome/);
+  assert.throws(
+    () => normalizarUnidades([{ cnes: "1234567", nome: "A" }, { cnes: "1234567", nome: "B" }]),
+    /duplicado/
+  );
 });
 
 test("normalizarSetor rejeita nome vazio, procedimentos ausentes e valores inválidos", () => {

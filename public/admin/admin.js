@@ -101,14 +101,18 @@
       }).join("");
       const badge = u.isSuper ? ' <span class="badge">super</span>' : (u.isAdmin ? ' <span class="badge">admin</span>' : "");
       const delBtn = u.isSuper ? "" : '<button data-action="del" class="danger">Excluir</button>';
+      const qbBtn = (u.modules.includes("qualidade_bpa") && u.modules.includes("correcao_bpa"))
+        ? '<button data-action="qb">Qualidade BPA</button>' : "";
       tr.innerHTML =
         "<td>" + escapeHtml(u.name) + badge + (u.municipio ? '<br><small>' + escapeHtml(u.municipio) + "</small>" : "") + "</td>" +
         "<td>" + escapeHtml(u.cpf) + "</td>" +
         "<td>" + modBadges + "</td>" +
         "<td>" + statusSel + " " + planoSel + "</td>" +
         "<td>" + (online ? '<span class="badge">● online</span>' : '<span style="color:var(--cinza-600)">offline</span>') + "</td>" +
-        '<td class="row-actions"><button data-action="edit">Editar</button>' + delBtn + "</td>";
+        '<td class="row-actions"><button data-action="edit">Editar</button>' + qbBtn + delBtn + "</td>";
       tr.querySelector('[data-action="edit"]').addEventListener("click", () => enterEditMode(u));
+      const qb = tr.querySelector('[data-action="qb"]');
+      if (qb) qb.addEventListener("click", () => openUserEditor(u));
       const del = tr.querySelector('[data-action="del"]');
       if (del) del.addEventListener("click", () => deleteUser(u));
       tr.querySelector("[data-status]").addEventListener("change", async (e) => {
@@ -185,5 +189,131 @@
 
   btnCancel.addEventListener("click", resetForm);
 
+  // ── Qualidade BPA: padrão global + editor por usuário ──
+  let editingQbUserId = null;
+
+  function qbUnidadeRow(u) {
+    const d = document.createElement("div"); d.className = "cfg-row";
+    d.innerHTML = '<input class="cfg-cnes" inputmode="numeric" maxlength="7" placeholder="CNES (7 dígitos)" value="' + escapeHtml(u && u.cnes) + '">' +
+      '<input class="cfg-nome" placeholder="Nome da unidade" value="' + escapeHtml(u && u.nome) + '">' +
+      '<button type="button" class="btn btn-ghost btn-small cfg-remove">✕</button>';
+    d.querySelector(".cfg-remove").addEventListener("click", () => d.remove());
+    return d;
+  }
+  function qbProcRow(p) {
+    const d = document.createElement("div"); d.className = "cfg-row";
+    d.innerHTML = '<input class="cfg-sigtap" inputmode="numeric" maxlength="10" placeholder="SIGTAP (10 dígitos)" value="' + escapeHtml(p && p.sigtap) + '">' +
+      '<input class="cfg-cbo" inputmode="numeric" maxlength="6" placeholder="CBO (opcional)" value="' + escapeHtml(p && p.cbo) + '">' +
+      '<input class="cfg-min cfg-min" type="number" min="1" placeholder="Mín." value="' + escapeHtml(p && p.min_quantidade != null ? p.min_quantidade : "") + '">' +
+      '<button type="button" class="btn btn-ghost btn-small cfg-remove">✕</button>';
+    d.querySelector(".cfg-remove").addEventListener("click", () => d.remove());
+    return d;
+  }
+  function qbSetorBlock(s) {
+    const d = document.createElement("div"); d.className = "cfg-setor";
+    d.innerHTML = '<div class="cfg-setor-head"><input class="cfg-setor-nome" placeholder="Nome do setor (ex.: Pronto Atendimento)">' +
+      '<input class="cfg-setor-min" type="number" min="1" placeholder="Mín. geral" value="1">' +
+      '<button type="button" class="btn btn-ghost btn-small cfg-setor-remove">✕ Remover setor</button></div>' +
+      '<div class="cfg-procs"></div><button type="button" class="btn btn-ghost btn-small cfg-add-proc">+ Procedimento</button>';
+    if (s) {
+      d.querySelector(".cfg-setor-nome").value = s.nome || "";
+      if (s.min_quantidade) d.querySelector(".cfg-setor-min").value = s.min_quantidade;
+      (s.procedimentos || []).forEach((p) => d.querySelector(".cfg-procs").appendChild(qbProcRow(p)));
+    }
+    d.querySelector(".cfg-setor-remove").addEventListener("click", () => d.remove());
+    d.querySelector(".cfg-add-proc").addEventListener("click", () => d.querySelector(".cfg-procs").appendChild(qbProcRow(null)));
+    return d;
+  }
+  function qbRender(containerU, containerS, data) {
+    containerU.innerHTML = ""; containerS.innerHTML = "";
+    (data && data.unidades || []).forEach((u) => containerU.appendChild(qbUnidadeRow(u)));
+    if (!containerU.children.length) containerU.appendChild(qbUnidadeRow(null));
+    (data && data.setores || []).forEach((s) => containerS.appendChild(qbSetorBlock(s)));
+    if (!containerS.children.length) containerS.appendChild(qbSetorBlock(null));
+  }
+  function qbColetar(containerU, containerS) {
+    const unidades = Array.from(containerU.querySelectorAll(".cfg-row")).map((r) => ({
+      cnes: r.querySelector(".cfg-cnes").value.replace(/\D/g, ""),
+      nome: r.querySelector(".cfg-nome").value.trim(),
+    })).filter((u) => u.cnes || u.nome);
+    const setores = Array.from(containerS.querySelectorAll(".cfg-setor")).map((b) => ({
+      nome: b.querySelector(".cfg-setor-nome").value.trim(),
+      min_quantidade: Number(b.querySelector(".cfg-setor-min").value) || 1,
+      procedimentos: Array.from(b.querySelectorAll(".cfg-procs .cfg-row")).map((r) => ({
+        sigtap: r.querySelector(".cfg-sigtap").value.replace(/\D/g, ""),
+        cbo: r.querySelector(".cfg-cbo").value.replace(/\D/g, "") || null,
+        min_quantidade: r.querySelector(".cfg-min").value ? Number(r.querySelector(".cfg-min").value) : null,
+      })).filter((p) => p.sigtap || p.cbo || p.min_quantidade),
+    })).filter((s) => s.nome || s.procedimentos.length);
+    return { unidades, setores };
+  }
+  function qbMsg(el, type, text) {
+    if (!el) return;
+    el.className = "msg show " + type; el.textContent = text;
+  }
+
+  const padraoU = document.getElementById("qbPadraoUnidades");
+  const padraoS = document.getElementById("qbPadraoSetores");
+  const padraoMsg = document.getElementById("qbPadraoMsg");
+  const userEditor = document.getElementById("qbUserEditor");
+  const userU = document.getElementById("qbUserUnidades");
+  const userS = document.getElementById("qbUserSetores");
+  const userMsg = document.getElementById("qbUserMsg");
+
+  async function loadPadrao() {
+    const res = await fetch("/api/admin/qualidade-bpa/padrao", { credentials: "include" });
+    if (res.ok) qbRender(padraoU, padraoS, await res.json());
+  }
+  document.getElementById("btnAddPadraoUnidade").addEventListener("click", () => padraoU.appendChild(qbUnidadeRow(null)));
+  document.getElementById("btnAddPadraoSetor").addEventListener("click", () => padraoS.appendChild(qbSetorBlock(null)));
+  document.getElementById("btnSavePadrao").addEventListener("click", async () => {
+    const res = await fetch("/api/admin/qualidade-bpa/padrao", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "include",
+      body: JSON.stringify(qbColetar(padraoU, padraoS)),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { qbMsg(padraoMsg, "error", data.error || "Não foi possível salvar o padrão."); return; }
+    qbRender(padraoU, padraoS, data.padrao);
+    qbMsg(padraoMsg, "ok", "Padrão global salvo. Novos usuários verão esses CNES e setores no primeiro acesso.");
+  });
+
+  async function openUserEditor(user) {
+    editingQbUserId = user.id;
+    document.getElementById("qbUserTitle").textContent = "Qualidade BPA · " + user.name;
+    userEditor.classList.remove("hidden");
+    userMsg.className = "msg"; userMsg.textContent = "";
+    const res = await fetch("/api/admin/qualidade-bpa/usuarios/" + user.id, { credentials: "include" });
+    if (!res.ok) { qbMsg(userMsg, "error", "Não foi possível carregar a configuração do usuário."); return; }
+    qbRender(userU, userS, await res.json());
+    userEditor.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  document.getElementById("btnAddUserUnidade").addEventListener("click", () => userU.appendChild(qbUnidadeRow(null)));
+  document.getElementById("btnAddUserSetor").addEventListener("click", () => userS.appendChild(qbSetorBlock(null)));
+  document.getElementById("btnCloseUserEditor").addEventListener("click", () => {
+    userEditor.classList.add("hidden"); editingQbUserId = null;
+  });
+  document.getElementById("btnSaveUserConfig").addEventListener("click", async () => {
+    if (!editingQbUserId) return;
+    const res = await fetch("/api/admin/qualidade-bpa/usuarios/" + editingQbUserId, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "include",
+      body: JSON.stringify(qbColetar(userU, userS)),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { qbMsg(userMsg, "error", data.error || "Não foi possível salvar."); return; }
+    qbRender(userU, userS, data.config);
+    qbMsg(userMsg, "ok", "Configuração do usuário salva.");
+  });
+  document.getElementById("btnApplyPadrao").addEventListener("click", async () => {
+    if (!editingQbUserId) return;
+    const res = await fetch("/api/admin/qualidade-bpa/usuarios/" + editingQbUserId + "/aplicar-padrao", {
+      method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { qbMsg(userMsg, "error", data.error || "Não foi possível aplicar o padrão."); return; }
+    qbRender(userU, userS, data.config);
+    qbMsg(userMsg, "ok", "Padrão global aplicado a este usuário.");
+  });
+
   loadAll();
+  loadPadrao();
 })();

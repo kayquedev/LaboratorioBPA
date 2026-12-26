@@ -65,6 +65,34 @@ CREATE TABLE IF NOT EXISTS qb_setor_procedimentos (
   UNIQUE (setor_id, sigtap, cbo)
 );
 
+-- ───────────────────────── QUALIDADE BPA · PADRÃO GLOBAL ─────────────────────────
+-- Cadastro manual do administrador, usado como pré-preenchimento no primeiro
+-- acesso de quem tem qualidade_bpa + correcao_bpa. Não pertence a nenhum usuário.
+CREATE TABLE IF NOT EXISTS qb_padrao_unidades (
+  id SERIAL PRIMARY KEY,
+  cnes TEXT NOT NULL UNIQUE,
+  nome TEXT NOT NULL,
+  ativo BOOLEAN NOT NULL DEFAULT true,
+  sort_order INT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS qb_padrao_setores (
+  id SERIAL PRIMARY KEY,
+  nome TEXT NOT NULL UNIQUE,
+  min_quantidade INT NOT NULL DEFAULT 1,
+  ativo BOOLEAN NOT NULL DEFAULT true,
+  sort_order INT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS qb_padrao_setor_procedimentos (
+  id SERIAL PRIMARY KEY,
+  setor_id INT NOT NULL REFERENCES qb_padrao_setores(id) ON DELETE CASCADE,
+  sigtap TEXT NOT NULL,
+  cbo TEXT,
+  min_quantidade INT,
+  UNIQUE (setor_id, sigtap, cbo)
+);
+
 -- ───────────────────────── KODE MAPS ─────────────────────────
 -- Domicílio = ponto do MyMaps. Família = responsável familiar (uma linha do
 -- CSV do MyMaps). Cidadão = só identificação (sem dado de saúde).

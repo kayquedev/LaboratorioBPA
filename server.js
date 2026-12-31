@@ -11,10 +11,14 @@ const adminRoutes = require("./routes/admin");
 const qualidadeRoutes = require("./routes/qualidade");
 
 const app = express();
+// Confia apenas no proxy local (Nginx) para req.ip / X-Forwarded-For.
+app.set("trust proxy", process.env.TRUST_PROXY || 1);
 const PUBLIC_DIR = path.join(__dirname, "public");
 
 // Kode Maps traz o próprio parser JSON (importações grandes) e vem antes do global.
 app.use("/kode-maps/api", kodeMapsApi());
+
+app.get("/health", (_req, res) => res.json({ ok: true, servico: "sgp" }));
 
 app.use(express.json());
 app.use(cookieParser());

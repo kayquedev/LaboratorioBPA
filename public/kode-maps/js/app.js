@@ -100,7 +100,9 @@
     }).join("") || '<tr><td colspan="5" class="sub">Nenhum dado importado ainda.</td></tr>';
     $("semDomicilio").textContent = r.cidadaos_sem_domicilio ? `${r.cidadaos_sem_domicilio} cidadão(s) vinculado(s) sem endereço utilizável (ficaram fora do mapa).` : "";
     const opcoes = r.microareas.filter((m) => m.microarea).map((m) => `<option value="${esc(m.microarea)}">Microárea ${esc(m.microarea)}</option>`).join("");
+    const microSel = $("fMicro").value;
     $("fMicro").innerHTML = '<option value="">Todas as microáreas</option>' + opcoes;
+    if ([...$("fMicro").options].some((o) => o.value === microSel)) $("fMicro").value = microSel;
     $("exMicro").innerHTML = '<option value="">Todas</option>' + opcoes;
   }
 
@@ -109,11 +111,31 @@
 
   const enderecoLinha = (d) => [[d.tipo_logradouro, d.logradouro].filter(Boolean).join(" "), d.numero].filter(Boolean).join(", ") || "(sem logradouro)";
 
+  function filtrosAtuais() {
+    const p = new URLSearchParams();
+    const set = (k, v) => { if (v) p.set(k, v); };
+    set("microarea", $("fMicro").value);
+    set("status", $("fStatus").value);
+    set("tipo", $("fTipo").value);
+    set("origem", $("fOrigem").value);
+    set("bairro", $("fBairro").value.trim());
+    set("logradouro", $("fLogradouro").value.trim());
+    set("numero", $("fNumero").value.trim());
+    set("doc", $("fDoc").value.trim());
+    set("prontuario", $("fProntuario").value.trim());
+    set("referencia", $("fReferencia").value.trim());
+    set("desde", $("fDesde").value);
+    set("ate", $("fAte").value);
+    set("q", $("fBusca").value.trim());
+    if ($("fFam").value === "com") p.set("com_familia", "true");
+    if ($("fFam").value === "sem") p.set("sem_familia", "true");
+    return p;
+  }
+
   async function carregarDomicilios() {
-    const p = new URLSearchParams({ limite: POR_PAGINA, deslocamento: pagina * POR_PAGINA });
-    if ($("fMicro").value) p.set("microarea", $("fMicro").value);
-    if ($("fStatus").value) p.set("status", $("fStatus").value);
-    if ($("fBusca").value.trim()) p.set("q", $("fBusca").value.trim());
+    const p = filtrosAtuais();
+    p.set("limite", POR_PAGINA);
+    p.set("deslocamento", pagina * POR_PAGINA);
     const r = await api("domicilios?" + p);
     ultimaLista = r.domicilios;
     $("contagem").textContent = `${r.total} domicílio(s)`;
@@ -126,17 +148,24 @@
         <td><b>${esc(enderecoLinha(d))}</b>${d.complemento ? `<div class="sub">${esc(d.complemento)}</div>` : ""}${d.ponto_referencia ? `<div class="sub">Ref.: ${esc(d.ponto_referencia)}</div>` : ""}</td>
         <td>${resp}</td><td><span class="tag">${esc(d.tipo_imovel)}</span></td>
         <td>${d.lat != null ? '<span class="tag gps">GPS</span>' : '<span class="tag sem">pendente</span>'}</td>
-        <td class="sub">${d.moradores} morador(es)</td></tr>`;
+        <td class="sub">${d.moradores} morador(es)</td>
+        <td><button class="btn btn-ghost" data-ficha="${i}">Ficha</button></td></tr>`;
     }).join("");
     if (!$("mapaWrap").classList.contains("hidden")) desenharMapa();
   }
 
   let temporizador;
-  ["fMicro", "fStatus"].forEach((id) => $(id).addEventListener("change", () => { pagina = 0; carregarDomicilios(); }));
-  $("fBusca").addEventListener("input", () => { clearTimeout(temporizador); temporizador = setTimeout(() => { pagina = 0; carregarDomicilios(); }, 300); });
+  ["fMicro", "fStatus", "fTipo", "fOrigem", "fFam"].forEach((id) => $(id).addEventListener("change", () => { pagina = 0; carregarDomicilios(); }));
+  ["fBairro", "fLogradouro", "fNumero", "fDoc", "fProntuario", "fReferencia", "fDesde", "fAte", "fBusca"].forEach((id) => {
+    $(id).addEventListener("input", () => { clearTimeout(temporizador); temporizador = setTimeout(() => { pagina = 0; carregarDomicilios(); }, 300); });
+  });
   $("btnAnt").addEventListener("click", () => { pagina--; carregarDomicilios(); });
   $("btnProx").addEventListener("click", () => { pagina++; carregarDomicilios(); });
-  $("tblDom").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-i]"); if (tr) abrirModal(ultimaLista[Number(tr.dataset.i)]); });
+  $("tblDom").addEventListener("click", (e) => {
+    const ficha = e.target.closest("[data-ficha]");
+    if (ficha) { abrirFicha(ultimaLista[Number(ficha.dataset.ficha)]); return; }
+    const tr = e.target.closest("tr[data-i]"); if (tr) abrirModal(ultimaLista[Number(tr.dataset.i)]);
+  });
 
   // ── mapa do painel (Leaflet, satélite Esri) ─────────────────────────────
   $("btnMapa").addEventListener("click", () => {
@@ -144,7 +173,7 @@
     if (!$("mapaWrap").classList.contains("hidden")) desenharMapa();
   });
 
-  function desenharMapa() {
+  async function desenharMapa() {
     if (!mapa) {
       mapa = L.map("mapa").setView([-19.98, -44.87], 13);
       const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 17, maxZoom: 20, attribution: "Esri" });
@@ -155,25 +184,27 @@
     }
     if (camadaPontos) camadaPontos.remove();
     camadaPontos = L.layerGroup().addTo(mapa);
+    // Consulta geográfica própria: todos os resultados filtrados, não só a página.
+    const p = filtrosAtuais();
+    const r = await api("mapa?" + p);
     const pts = [];
-    ultimaLista.forEach((d, i) => {
-      if (d.lat == null) return;
+    r.pontos.forEach((d) => {
       pts.push([d.lat, d.lng]);
       L.circleMarker([d.lat, d.lng], { radius: 7, color: "#fff", weight: 2, fillColor: "#059669", fillOpacity: 1 })
-        .bindTooltip(enderecoLinha(d)).on("click", () => abrirModal(ultimaLista[i])).addTo(camadaPontos);
+        .bindTooltip(enderecoLinha(d)).on("click", () => abrirModal(d)).addTo(camadaPontos);
     });
     setTimeout(() => { mapa.invalidateSize(); if (pts.length) mapa.fitBounds(pts, { padding: [30, 30], maxZoom: 17 }); }, 50);
   }
 
   // ── modal ───────────────────────────────────────────────────────────────
   let editando = null;
-  const campos = { mTipo: "tipo_imovel", mMicro: "microarea", mTipoLog: "tipo_logradouro", mLog: "logradouro", mNum: "numero", mCompl: "complemento", mRef: "ponto_referencia", mBairro: "bairro", mLat: "lat", mLng: "lng", mObs: "observacao" };
-  const camposEndereco = ["mMicro", "mTipoLog", "mLog", "mNum", "mBairro"];
+  const campos = { mTipo: "tipo_imovel", mMicro: "microarea", mTipoLog: "tipo_logradouro", mLog: "logradouro", mNum: "numero", mCompl: "complemento", mRef: "ponto_referencia", mBairro: "bairro", mCep: "cep", mCidade: "cidade", mUf: "uf", mLat: "lat", mLng: "lng", mPrecisao: "precisao_m", mObs: "observacao" };
 
   function famHtml(f) {
     return `<div class="fam" data-id="${esc(f.id || "")}">
       <input placeholder="Responsável familiar" value="${esc(f.responsavel_nome)}" data-k="responsavel_nome">
       <input placeholder="CPF" value="${esc(f.responsavel_cpf)}" data-k="responsavel_cpf" inputmode="numeric">
+      <input placeholder="CNS" value="${esc(f.responsavel_cns)}" data-k="responsavel_cns" inputmode="numeric">
       <input placeholder="Nº prontuário" value="${esc(f.prontuario)}" data-k="prontuario">
       <button class="btn btn-ghost" type="button" title="Remover linha vazia" data-rm>✕</button></div>`;
   }
@@ -181,10 +212,9 @@
   function abrirModal(d) {
     editando = d || null;
     $("mTitulo").textContent = d ? enderecoLinha(d) : "Novo domicílio";
-    const fixo = d && d.origem !== "app" && d.origem !== "painel"; // endereço importado é só leitura
     for (const [el, k] of Object.entries(campos)) {
       $(el).value = d && d[k] != null ? d[k] : (k === "tipo_imovel" ? "SEM INFO" : "");
-      if (camposEndereco.includes(el)) $(el).disabled = !!fixo;
+      $(el).disabled = false;
     }
     $("mFamilias").innerHTML = (d ? d.familias : []).map(famHtml).join("");
     $("mExcluir").classList.toggle("hidden", !d);
@@ -229,6 +259,49 @@
     carregarResumo();
   });
 
+  // ── ficha completa ───────────────────────────────────────────────────────
+  let fichaId = null;
+  async function abrirFicha(d) {
+    if (!d) return;
+    fichaId = d.id;
+    $("fTitulo").textContent = enderecoLinha(d);
+    $("fCorpo").innerHTML = '<p class="hint">Carregando…</p>';
+    $("ficha").classList.remove("hidden");
+    try {
+      const [dom, mor, hist] = await Promise.all([
+        api("domicilios/" + d.id),
+        api("domicilios/" + d.id + "/moradores?limite=100"),
+        api("domicilios/" + d.id + "/historico?limite=20"),
+      ]);
+      const linha = (l, v) => v ? `<tr><td class="sub">${l}</td><td><b>${esc(v)}</b></td></tr>` : "";
+      $("fCorpo").innerHTML = `
+        <table class="tbl"><tbody>
+          ${linha("Microárea", dom.microarea)}${linha("Endereço", enderecoLinha(dom))}
+          ${linha("Complemento", dom.complemento)}${linha("Bairro", dom.bairro)}
+          ${linha("Cidade/UF", [dom.cidade, dom.uf].filter(Boolean).join(" / "))}
+          ${linha("CEP", dom.cep)}${linha("Ponto de referência", dom.ponto_referencia)}
+          ${linha("Tipo de imóvel", dom.tipo_imovel)}${linha("Origem", dom.origem)}
+          ${linha("GPS", dom.lat != null ? `${dom.lat}, ${dom.lng}${dom.precisao_m != null ? ` (±${dom.precisao_m} m)` : ""}` : "sem GPS")}
+          ${linha("Coletado em", dom.coletado_em && new Date(dom.coletado_em).toLocaleString("pt-BR"))}
+          ${linha("Atualizado em", dom.atualizado_em && new Date(dom.atualizado_em).toLocaleString("pt-BR"))}
+          ${linha("Observação", dom.observacao)}
+        </tbody></table>
+        <h2>Famílias (${dom.familias.length})</h2>
+        ${dom.familias.map((f) => `<p class="hint"><b>${esc(f.responsavel_nome || "—")}</b> · CPF ${esc(f.responsavel_cpf || "—")} · CNS ${esc(f.responsavel_cns || "—")} · Prontuário ${esc(f.prontuario || "—")}</p>`).join("") || '<p class="hint">Sem famílias.</p>'}
+        <h2>Moradores vinculados (${mor.total})</h2>
+        ${mor.moradores.map((c) => `<p class="hint">${esc(c.nome)} · CPF ${esc(c.cpf || "—")} · CNS ${esc(c.cns || "—")}${c.e_responsavel ? " · responsável" : ""}</p>`).join("") || '<p class="hint">Nenhum cidadão vinculado.</p>'}
+        <h2>Histórico</h2>
+        ${hist.historico.map((h) => `<p class="hint">${new Date(h.criado_em).toLocaleString("pt-BR")} — ${esc(h.acao)}</p>`).join("") || '<p class="hint">Sem registros.</p>'}`;
+    } catch (e) {
+      $("fCorpo").innerHTML = `<p class="hint">${esc(e.message)}</p>`;
+    }
+  }
+  $("fFechar").addEventListener("click", () => $("ficha").classList.add("hidden"));
+  $("fEditar").addEventListener("click", async () => {
+    $("ficha").classList.add("hidden");
+    if (fichaId) abrirModal(await api("domicilios/" + fichaId));
+  });
+
   // ── exportar ────────────────────────────────────────────────────────────
   function atualizarExportar() {
     const m = $("exMicro").value;
@@ -237,6 +310,10 @@
     $("exInfo").textContent = `${linha} domicílio(s) com GPS serão exportados.`;
   }
   $("exMicro").addEventListener("change", atualizarExportar);
+  api("versao-apk").then((v) => {
+    if (v.versao) $("apkInfo").textContent = `APK v${v.versao} (versionCode ${v.versionCode}) · ${v.tamanho || ""} · SHA-256 ${v.sha256 || ""} · publicado em ${v.atualizado_em || ""}.`;
+    else if (v.aviso) $("apkInfo").textContent = v.aviso;
+  }).catch(() => {});
 
   // session.js libera o appShell depois do /api/me; carrega os dados em paralelo.
   carregarResumo().catch(() => {});

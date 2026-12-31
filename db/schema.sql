@@ -118,9 +118,12 @@ CREATE TABLE IF NOT EXISTS km_domicilio (
   coletado_em TIMESTAMPTZ,
   origem TEXT NOT NULL DEFAULT 'territorio', -- territorio | vinculados | app | painel
   excluido BOOLEAN NOT NULL DEFAULT false,
+  revisao BIGINT NOT NULL DEFAULT 1,
+  chave_importacao TEXT,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
   atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX IF NOT EXISTS km_domicilio_chave_importacao ON km_domicilio (chave_importacao) WHERE chave_importacao IS NOT NULL;
 CREATE INDEX IF NOT EXISTS km_domicilio_atualizado ON km_domicilio (atualizado_em);
 CREATE INDEX IF NOT EXISTS km_domicilio_microarea ON km_domicilio (microarea);
 
@@ -132,6 +135,7 @@ CREATE TABLE IF NOT EXISTS km_familia (
   responsavel_cpf TEXT,
   responsavel_cns TEXT,
   prontuario TEXT,
+  excluido BOOLEAN NOT NULL DEFAULT false,
   atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (domicilio_id, resp_chave)
 );
@@ -149,3 +153,23 @@ CREATE TABLE IF NOT EXISTS km_cidadao (
   endereco_texto TEXT
 );
 CREATE INDEX IF NOT EXISTS km_cidadao_dom ON km_cidadao (domicilio_id);
+
+-- Idempotência do sync: uma operação enviada duas vezes (timeout após o
+-- commit) devolve o mesmo resultado sem duplicar nada.
+CREATE TABLE IF NOT EXISTS km_operacao (
+  operacao_id TEXT PRIMARY KEY,
+  domicilio_id UUID REFERENCES km_domicilio(id) ON DELETE CASCADE,
+  resultado JSONB NOT NULL,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Auditoria mínima: quem mudou o quê, para resolver conflitos sem perda.
+CREATE TABLE IF NOT EXISTS km_historico (
+  id SERIAL PRIMARY KEY,
+  domicilio_id UUID NOT NULL REFERENCES km_domicilio(id) ON DELETE CASCADE,
+  acao TEXT NOT NULL,
+  usuario_id INT,
+  detalhes JSONB NOT NULL DEFAULT '{}'::jsonb,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS km_historico_dom ON km_historico (domicilio_id, criado_em DESC);

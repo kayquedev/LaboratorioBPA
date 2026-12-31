@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kode Maps — Baixar APK</title>
+<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 20px;color:#0f172a}
+a.btn{display:inline-block;background:#0D7C66;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700}
+code{background:#f1f5f9;padding:2px 6px;border-radius:4px}</style>
+</head>
+<body>
+<h1>📍 Kode Maps — APK</h1>
+<p id="info">Carregando versão…</p>
+<p><a class="btn" id="dl" href="#">⬇ Baixar APK</a></p>
+<p class="hint">Instale permitindo "instalar de fontes desconhecidas". O servidor padrão já vem configurado para <code>https://maps.kayque.site/kode-maps</code>.</p>
+<script>
+fetch('manifest.json').then(r => r.json()).then(m => {
+  document.getElementById('info').textContent = m.versao ? `Versão ${m.versao} (versionCode ${m.versionCode}) · ${m.tamanho || ''} · SHA-256 ${m.sha256 || ''} · publicado em ${m.atualizado_em || ''}` : 'Nenhum APK publicado ainda.';
+  if (m.arquivo) document.getElementById('dl').href = m.arquivo;
+}).catch(() => { document.getElementById('info').textContent = 'Nenhum APK publicado ainda.'; });
+</script>
+</body>
+</html>

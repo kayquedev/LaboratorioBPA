@@ -107,3 +107,85 @@ test("domicílio rural criado no app (sem endereço padronizado) e sync incremen
   await assert.rejects(() => repo.salvarDomicilio(db, { id, tipo_imovel: "XYZ" }, { origem: "app" }), /inválido/);
   await assert.rejects(() => repo.salvarDomicilio(db, { logradouro: "x", lat: 999, lng: 0 }, { origem: "app" }), /Coordenada/);
 });
+
+test("par de coordenadas incompleto é rejeitado e só lat usa a lng existente", async () => {
+  const db = await novoBanco();
+  const id = "22222222-2222-4222-8222-222222222222";
+  await repo.salvarDomicilio(db, { id, logradouro: "Rua Teste" }, { origem: "app" });
+  await assert.rejects(() => repo.salvarDomicilio(db, { id, lat: -19.96 }, { origem: "app" }), /incompleta/);
+  await repo.salvarDomicilio(db, { id, lat: -19.97, lng: -44.88 }, { origem: "app" });
+  const r = await repo.salvarDomicilio(db, { id, lat: -19.96 }, { origem: "app" }); // usa lng existente
+  assert.equal(r.revisao, 3);
+  const d = await repo.obterDomicilio(db, id);
+  assert.equal(d.lat, -19.96);
+  assert.equal(d.lng, -44.88);
+  assert.equal(d.revisao, 3);
+});
+
+test("conflito por revisão e idempotência por operação", async () => {
+  const db = await novoBanco();
+  const id = "33333333-3333-4333-8333-333333333333";
+  await repo.salvarDomicilio(db, { id, logradouro: "Rua Conflito", lat: -19.97, lng: -44.88 }, { origem: "app" });
+  await repo.salvarDomicilio(db, { id, tipo_imovel: "DPO" }, { origem: "painel" }); // revisao 2
+  await assert.rejects(
+    () => repo.salvarDomicilio(db, { id, tipo_imovel: "VAGO" }, { origem: "app", baseRevisao: 1 }),
+    (e) => e.conflito === true && e.servidor.revisao === 2
+  );
+  const a = await repo.salvarDomicilio(db, { id, observacao: "timeout" }, { origem: "app", operacaoId: "op-1" });
+  const b = await repo.salvarDomicilio(db, { id, observacao: "timeout" }, { origem: "app", operacaoId: "op-1" });
+  assert.deepEqual(a, b);
+  assert.equal((await repo.obterDomicilio(db, id)).revisao, a.revisao);
+});
+
+test("filtros combináveis, mapa e paginação validada", async () => {
+  const db = await novoBanco();
+  const base = { lat: -19.97, lng: -44.88, tipo_imovel: "DPO" };
+  await repo.salvarDomicilio(db, { id: "44444444-4444-4444-8444-444444444444", microarea: "04", logradouro: "Rua Alfa", numero: "10", bairro: "CENTRO", ...base, familias: [{ responsavel_nome: "Maria Alfa", responsavel_cpf: "52998224725", prontuario: "101" }] }, { origem: "app" });
+  await repo.salvarDomicilio(db, { id: "55555555-5555-5555-8555-555555555555", microarea: "03", logradouro: "Rua Beta", numero: "20", bairro: "JARDIM", ...base, tipo_imovel: "VAGO" }, { origem: "app" });
+  assert.equal((await repo.listarDomicilios(db, { tipo_imovel: "DPO" })).total, 1);
+  assert.equal((await repo.listarDomicilios(db, { bairro: "centro" })).total, 1);
+  assert.equal((await repo.listarDomicilios(db, { doc: "52998224725" })).total, 1);
+  assert.equal((await repo.listarDomicilios(db, { prontuario: "101" })).total, 1);
+  assert.equal((await repo.listarDomicilios(db, { numero: "20" })).total, 1);
+  assert.equal((await repo.listarDomicilios(db, { com_familia: true })).total, 1);
+  assert.equal((await repo.listarDomicilios(db, { sem_familia: true })).total, 1);
+  assert.equal((await repo.listarMapa(db, { microarea: "04" })).pontos.length, 1);
+  assert.equal((await repo.listarMapa(db, {})).pontos.length, 2);
+  await assert.rejects(() => repo.listarDomicilios(db, { limite: 0 }), /Limite/);
+  await assert.rejects(() => repo.listarDomicilios(db, { deslocamento: -1 }), /Deslocamento/);
+  await assert.rejects(() => repo.listarDomicilios(db, { limite: 1.5 }), /Limite/);
+});
+
+test("família: remover, transferir e restaurar domicílio", async () => {
+  const db = await novoBanco();
+  const a = "66666666-6666-4666-8666-666666666666";
+  const b = "77777777-7777-4777-8777-777777777777";
+  await repo.salvarDomicilio(db, { id: a, logradouro: "Rua A", familias: [{ responsavel_nome: "Resp A", responsavel_cpf: "52998224725", prontuario: "1" }] }, { origem: "app" });
+  await repo.salvarDomicilio(db, { id: b, logradouro: "Rua B" }, { origem: "app" });
+  const fam = (await repo.obterDomicilio(db, a)).familias[0];
+  assert.ok(fam.id);
+  await repo.transferirFamilia(db, a, fam.id, b, 1);
+  assert.equal((await repo.obterDomicilio(db, a)).familias.length, 0);
+  assert.equal((await repo.obterDomicilio(db, b)).familias.length, 1);
+  await repo.excluirFamilia(db, b, fam.id, 1);
+  assert.equal((await repo.obterDomicilio(db, b)).familias.length, 0);
+  await repo.salvarDomicilio(db, { id: b, excluido: true }, { origem: "painel", forcar: true });
+  assert.equal((await repo.listarDomicilios(db, {})).total, 1);
+  await repo.restaurarDomicilio(db, b, 1);
+  assert.equal((await repo.listarDomicilios(db, {})).total, 2);
+  const h = await repo.historico(db, b);
+  assert.ok(h.historico.some((x) => x.acao === "restaurado"));
+});
+
+test("changesDesde pagina com tem_mais e proximo_desde", async () => {
+  const db = await novoBanco();
+  for (let i = 0; i < 3; i++) {
+    await repo.salvarDomicilio(db, { id: `88888888-8888-4888-8888-88888888888${i}`, logradouro: `Rua ${i}` }, { origem: "app" });
+  }
+  const p1 = await repo.changesDesde(db, null, { limite: 2 });
+  assert.equal(p1.domicilios.length, 2);
+  assert.equal(p1.tem_mais, true);
+  const p2 = await repo.changesDesde(db, p1.proximo_desde, { limite: 2 });
+  assert.equal(p2.domicilios.length, 1);
+  assert.equal(p2.tem_mais, false);
+});

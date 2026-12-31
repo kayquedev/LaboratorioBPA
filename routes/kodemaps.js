@@ -60,6 +60,7 @@ function criarRouter(db = pool) {
   };
 
   // ── públicas (o MapLibre baixa o estilo sem enviar login) ────────────────
+  router.get("/health", (_req, res) => res.json({ ok: true, modulo: SLUG }));
   router.get("/estilo.json", (req, res) => {
     const camada = req.query.camada || "satelite";
     if (!CAMADAS.includes(camada)) return res.status(400).json({ error: `camada deve ser: ${CAMADAS.join(", ")}` });
@@ -70,7 +71,8 @@ function criarRouter(db = pool) {
   // ── login do app (token de longa duração, só vale para este módulo) ──────
   const tentativas = new Map();
   router.post("/app/login", rota(async (req, res) => {
-    const ip = String(req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
+    // req.ip já respeita o proxy configurado (trust proxy no server.js).
+    const ip = String(req.ip || "").split(",")[0].trim();
     const agora = Date.now();
     const lista = (tentativas.get(ip) || []).filter((t) => agora - t < 60_000);
     if (lista.length >= 5) return res.status(429).json({ error: "Muitas tentativas. Aguarde um minuto." });
@@ -92,7 +94,7 @@ function criarRouter(db = pool) {
 
   // ── sync do app ──────────────────────────────────────────────────────────
   router.get("/app/sync", exigeAcesso, rota(async (req, res) => {
-    res.json(await repo.changesDesde(db, req.query.desde));
+    res.json(await repo.changesDesde(db, req.query.desde, { limite: req.query.limite }));
   }));
 
   router.post("/app/sync", exigeAcesso, rota(comMensagem(async (req, res) => {
@@ -101,10 +103,14 @@ function criarRouter(db = pool) {
     const resultados = [];
     for (const a of alteracoes) {
       try {
-        const r = await repo.salvarDomicilio(db, a, { origem: "app" });
-        resultados.push({ id: r.id, ok: true });
+        const r = await repo.salvarDomicilio(db, a, {
+          origem: "app", usuarioId: req.user.id,
+          operacaoId: a.operacao_id || null, baseRevisao: a.base_revisao ?? null, forcar: !!a.forcar,
+        });
+        resultados.push({ id: r.id, ok: true, revisao: r.revisao });
       } catch (e) {
-        resultados.push({ id: a.id || null, ok: false, erro: e.message });
+        if (e.conflito) resultados.push({ id: a.id || null, ok: false, conflito: true, erro: e.message, servidor: e.servidor });
+        else resultados.push({ id: a.id || null, ok: false, erro: e.message });
       }
     }
     res.json({ resultados, servidor_agora: (await db.query("SELECT now() AS t")).rows[0].t });
@@ -126,10 +132,23 @@ function criarRouter(db = pool) {
   })));
 
   router.get("/domicilios", exigeAcesso, rota(async (req, res) => {
-    const { microarea, q, status } = req.query;
-    const limite = Math.min(Number(req.query.limite) || 200, 1000);
-    const deslocamento = Math.max(Number(req.query.deslocamento) || 0, 0);
-    res.json(await repo.listarDomicilios(db, { microarea, q, status, limite, deslocamento }));
+    res.json(await repo.listarDomicilios(db, {
+      microarea: req.query.microarea, q: req.query.q, status: req.query.status,
+      tipo_imovel: req.query.tipo, bairro: req.query.bairro, logradouro: req.query.logradouro,
+      numero: req.query.numero, doc: req.query.doc, prontuario: req.query.prontuario,
+      referencia: req.query.referencia, origem: req.query.origem, gps: req.query.gps,
+      com_familia: req.query.com_familia, sem_familia: req.query.sem_familia,
+      desde: req.query.desde, ate: req.query.ate,
+      limite: req.query.limite, deslocamento: req.query.deslocamento,
+    }));
+  }));
+
+  router.get("/mapa", exigeAcesso, rota(async (req, res) => {
+    res.json(await repo.listarMapa(db, {
+      microarea: req.query.microarea, q: req.query.q, tipo_imovel: req.query.tipo,
+      bairro: req.query.bairro, logradouro: req.query.logradouro, numero: req.query.numero,
+      origem: req.query.origem, desde: req.query.desde, ate: req.query.ate, limite: req.query.limite,
+    }));
   }));
 
   router.get("/domicilios/:id", exigeAcesso, rota(async (req, res) => {
@@ -138,20 +157,49 @@ function criarRouter(db = pool) {
     res.json(d);
   }));
 
+  router.get("/domicilios/:id/moradores", exigeAcesso, rota(async (req, res) => {
+    if (!(await repo.obterDomicilio(db, req.params.id))) return res.status(404).json({ error: "Domicílio não encontrado." });
+    res.json(await repo.listarMoradores(db, req.params.id, { limite: req.query.limite, deslocamento: req.query.deslocamento }));
+  }));
+
+  router.get("/domicilios/:id/historico", exigeAcesso, rota(async (req, res) => {
+    if (!(await repo.obterDomicilio(db, req.params.id))) return res.status(404).json({ error: "Domicílio não encontrado." });
+    res.json(await repo.historico(db, req.params.id, { limite: req.query.limite, deslocamento: req.query.deslocamento }));
+  }));
+
   router.post("/domicilios", exigeAcesso, rota(comMensagem(async (req, res) => {
     const { id, ...dados } = req.body || {};
-    res.status(201).json(await repo.salvarDomicilio(db, dados, { origem: "painel" }));
+    res.status(201).json(await repo.salvarDomicilio(db, dados, { origem: "painel", usuarioId: req.user.id }));
   })));
 
   router.patch("/domicilios/:id", exigeAcesso, rota(comMensagem(async (req, res) => {
     if (!(await repo.obterDomicilio(db, req.params.id))) return res.status(404).json({ error: "Domicílio não encontrado." });
-    res.json(await repo.salvarDomicilio(db, { ...req.body, id: req.params.id }, { origem: "painel" }));
+    res.json(await repo.salvarDomicilio(db, { ...req.body, id: req.params.id }, {
+      origem: "painel", usuarioId: req.user.id,
+      operacaoId: req.body.operacao_id || null, baseRevisao: req.body.base_revisao ?? null, forcar: !!req.body.forcar,
+    }));
   })));
 
   router.delete("/domicilios/:id", exigeAcesso, rota(async (req, res) => {
-    const r = await db.query("UPDATE km_domicilio SET excluido = true, atualizado_em = now() WHERE id = $1", [req.params.id]);
-    if (!r.rowCount) return res.status(404).json({ error: "Domicílio não encontrado." });
+    const d = await repo.obterDomicilio(db, req.params.id);
+    if (!d) return res.status(404).json({ error: "Domicílio não encontrado." });
+    await repo.salvarDomicilio(db, { id: req.params.id, excluido: true }, { origem: "painel", usuarioId: req.user.id, forcar: true });
     res.json({ ok: true });
+  }));
+
+  router.post("/domicilios/:id/restaurar", exigeAcesso, rota(async (req, res) => {
+    try { res.json(await repo.restaurarDomicilio(db, req.params.id, req.user.id)); }
+    catch (e) { res.status(404).json({ error: e.message }); }
+  }));
+
+  router.delete("/domicilios/:id/familias/:fid", exigeAcesso, rota(async (req, res) => {
+    try { res.json(await repo.excluirFamilia(db, req.params.id, req.params.fid, req.user.id)); }
+    catch (e) { res.status(404).json({ error: e.message }); }
+  }));
+
+  router.post("/domicilios/:id/familias/:fid/transferir", exigeAcesso, rota(async (req, res) => {
+    try { res.json(await repo.transferirFamilia(db, req.params.id, req.params.fid, req.body && req.body.para_id, req.user.id)); }
+    catch (e) { res.status(400).json({ error: e.message }); }
   }));
 
   router.get("/exportar/mymaps.csv", exigeAcesso, rota(async (req, res) => {
@@ -161,6 +209,14 @@ function criarRouter(db = pool) {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="kode-maps${sufixo}.csv"`,
     }).send(repo.csvMyMaps(domicilios));
+  }));
+
+  router.get("/versao-apk", exigeAcesso, rota(async (_req, res) => {
+    const fs = require("fs");
+    const path = require("path");
+    const p = path.join(__dirname, "..", "public", "downloads", "kode-maps", "manifest.json");
+    if (!fs.existsSync(p)) return res.json({ versao: null, url: null, aviso: "Nenhum APK publicado ainda." });
+    res.json(JSON.parse(fs.readFileSync(p, "utf8")));
   }));
 
   router.use((req, res) => res.status(404).json({ error: "Rota não encontrada." }));

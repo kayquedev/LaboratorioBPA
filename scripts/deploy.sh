@@ -10,7 +10,7 @@ set -euo pipefail
 REF="${1:-origin/main}"
 APP_DIR="${APP_DIR:-/home/kayquedev/sgp}"
 REPO="${REPO:-https://github.com/kayquedev/LaboratorioBPA.git}"
-SERVICE="${SERVICE:-sgp}"
+SERVICE="${SERVICE:-sgp.kayque.site}"
 PORT="${PORT:-4000}"
 BACKUP_DIR="${BACKUP_DIR:-/home/kayquedev/backups}"
 ENV_FILE="${ENV_FILE:-/home/kayquedev/sgp-secrets/backend.env}"
